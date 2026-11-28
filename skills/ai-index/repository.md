@@ -1,3 +1,3 @@
 # Repository ownership
 
-`dockerfile` and `requirements.txt` own the image. `.github/workflows/docker-image-build.yml` builds and publishes the amd64 and arm64 images. Deployment settings and recovery data belong with their private owners. Keep raw configuration out of build output, tests, and committed files.
+`dockerfile`, `bootstrap.py`, and `requirements.txt` own the image and first startup. `.github/workflows/docker-image-build.yml` publishes the Linux AMD64 and ARM64 index and promotes the tested digest to `latest`. Private configuration resides in the runtime mount or data volume.

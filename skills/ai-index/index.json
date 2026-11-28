@@ -8,29 +8,38 @@
   "modules": [
     {
       "id": "runtime",
-      "summary": "Linux core installation, architecture selection and direct container startup",
+      "summary": "Install the platform core and start V2Ray with private runtime credentials",
       "document": "skills/ai-index/runtime.md",
       "sources": [
         "dockerfile",
+        ".dockerignore",
         "requirements.txt",
+        "bootstrap.py",
         "README.md",
         ".github/workflows/docker-image-build.yml"
       ],
       "dependencies": [],
       "code_targets": [
         {
-          "id": "config-source",
-          "file": "dockerfile",
-          "symbol": "V2Ray configuration download",
-          "anchor": "RUN wget -O /tmp/v2rayconfig.json \"${V2RAY_CONFIG_URL}\"",
-          "summary": "Fetch the configured V2Ray JSON during the build."
+          "id": "initialize-volume",
+          "file": "bootstrap.py",
+          "symbol": "generate_config",
+          "anchor": "def generate_config(path):",
+          "summary": "Create the private VMess and mKCP configuration once on the runtime volume."
+        },
+        {
+          "id": "export-client",
+          "file": "bootstrap.py",
+          "symbol": "client_profile",
+          "anchor": "def client_profile(path, host, port):",
+          "summary": "Export client settings for the selected VMess listener."
         },
         {
           "id": "start-core",
-          "file": "dockerfile",
-          "symbol": "V2Ray container command",
-          "anchor": "CMD [\"/usr/local/bin/v2ray\", \"run\", \"-c\", \"/etc/v2ray/config.json\"]",
-          "summary": "Start the architecture-specific V2Ray core and propagate its exit status."
+          "file": "bootstrap.py",
+          "symbol": "main",
+          "anchor": "os.execv(CORE, [CORE, \"run\", \"-c\", str(path)])",
+          "summary": "Run the core as the container process with the mounted or generated profile."
         }
       ]
     }

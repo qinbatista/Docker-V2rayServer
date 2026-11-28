@@ -1,3 +1,3 @@
 # Verification
 
-Exercise the direct core startup against a valid configuration and check that a rejected configuration returns a failure status. Verify actual port bindings on the deployed host and use an authenticated client on the affected transport for network acceptance. Report which image and runtime were exercised.
+Validate first startup, credential persistence across container restarts, and an authenticated transfer using the exported client. The image workflow pulls the exact public candidate digest and exercises VMess over mKCP on both supported architectures before publishing `latest`. For a deployed service, verify its effective configuration, published port, and public client connection.

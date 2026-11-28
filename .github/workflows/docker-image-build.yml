@@ -2,41 +2,106 @@ name: Docker Image CI
 
 on:
   push:
-    branches: ["master"]
-  pull_request:
-    branches: ["master"]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-release
+  cancel-in-progress: true
 
 jobs:
-  test:
+  publish:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: Common
+    env:
+      IMAGE: qinbatista/v2rayserver
     steps:
-      - uses: actions/checkout@v3
-
-      # 1) Enable CPU-emulation so x86_64 runners can build ARM64 layers
+      - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
-
-      # 2) Create a Buildx builder that supports --platform
       - uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker-container   # <<< important for multi-arch
-          buildkitd-flags: --debug   # (optional) verbose logs
-
-      # 3) Log in to Docker Hub
-      - uses: docker/login-action@v2
+      - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # 4) Build and push for both amd64 & arm64 in one step
-      - name: Build & Push Multi-Arch Image
-        uses: docker/build-push-action@v5
+      - name: Publish the commit image
+        id: image
+        uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          file: dockerfile
           platforms: linux/amd64,linux/arm64
-          tags: qinbatista/v2rayserver:latest
-          build-args: |
-            V2RAY_CONFIG_URL=${{ vars.V2RAY_CONFIG_URL }}
-            V2RAY_CORE_URL_86=${{ vars.V2RAY_CORE_URL_86 }}
-            V2RAY_CORE_URL_ARM=${{ vars.V2RAY_CORE_URL_ARM }}
+          push: true
+          tags: qinbatista/v2rayserver:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Pull and test both architectures
+        shell: bash
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          umask 077
+          mkdir -p Cache
+          check=$(mktemp -d "$PWD/Cache/temp-image-XXXXXX")
+          mkdir "$check/anonymous"
+          cleanup_containers() {
+            docker rm -f release-v2ray release-client release-http >/dev/null 2>&1 || true
+            docker volume rm release-v2ray-state >/dev/null 2>&1 || true
+            docker network rm v2ray-test >/dev/null 2>&1 || true
+          }
+          cleanup() {
+            cleanup_containers
+            rm -r "$check"
+          }
+          trap cleanup EXIT
+
+          reference="$IMAGE@$DIGEST"
+          printf '%s\n' 'v2ray-release-ok' > "$check/ready"
+          for platform in linux/amd64 linux/arm64; do
+            docker --config "$check/anonymous" pull --platform "$platform" "$reference"
+            docker network create v2ray-test
+            docker run --pull never -d --platform "$platform" --name release-v2ray --network v2ray-test \
+              --mount type=volume,source=release-v2ray-state,target=/var/lib/v2ray \
+              --publish 127.0.0.1::7001/udp "$reference"
+            docker port release-v2ray 7001/udp
+
+            for attempt in {1..20}; do
+              if docker exec release-v2ray test -s /var/lib/v2ray/config.json; then break; fi
+              sleep 1
+            done
+            docker exec release-v2ray python3 /usr/local/lib/v2ray/bootstrap.py client-config release-v2ray > "$check/before.json"
+            docker restart release-v2ray
+            docker exec release-v2ray python3 /usr/local/lib/v2ray/bootstrap.py client-config release-v2ray > "$check/after.json"
+            cmp "$check/before.json" "$check/after.json"
+
+            python3 -c 'import json,sys; p=json.load(sys.stdin); p["inbounds"][0]["listen"]="0.0.0.0"; json.dump(p,sys.stdout)' \
+              < "$check/after.json" > "$check/client.json"
+            docker run --pull never -d --platform "$platform" --name release-http --network v2ray-test \
+              --mount "type=bind,source=$check/ready,target=/srv/ready,readonly" \
+              --entrypoint python3 "$reference" -m http.server 8080 --directory /srv
+            docker run --pull never -d --platform "$platform" --name release-client --network v2ray-test \
+              --publish 127.0.0.1::10808/tcp --mount "type=bind,source=$check/client.json,target=/client.json,readonly" \
+              --entrypoint /usr/local/bin/v2ray "$reference" run -c /client.json
+            socks=$(docker port release-client 10808/tcp)
+            response=$(curl -fsS --retry 5 --retry-all-errors --retry-delay 1 --max-time 7 --noproxy '' \
+              --proxy "socks5h://$socks" http://release-http:8080/ready)
+            test "$response" = 'v2ray-release-ok'
+            echo "$platform passed first startup, persistent credentials and authenticated VMess/mKCP traffic"
+            cleanup_containers
+          done
+
+      - name: Promote the verified index to latest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          head=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
+          test "$head" = "$GITHUB_SHA"
+          docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
