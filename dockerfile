@@ -1,21 +1,17 @@
 FROM python:3.8.13-alpine3.16 AS python
 
-ADD * ./
+COPY requirements.txt ./
 ARG V2RAY_CONFIG_URL
 ARG V2RAY_CORE_URL_86
 ARG V2RAY_CORE_URL_ARM
-ENV V2RAY_CONFIG_URL=$V2RAY_CONFIG_URL
-ENV V2RAY_CORE_URL_86=$V2RAY_CORE_URL_86
-ENV V2RAY_CORE_URL_ARM=$V2RAY_CORE_URL_ARM
 # [Start] V2ray-------------------------------------------------
 RUN apk update && apk upgrade && \
     pip install -r requirements.txt && \
-    apk add --no-cache wget ca-certificates supervisor unzip && \
+    apk add --no-cache wget ca-certificates unzip && \
     rm -rf /var/cache/apk/*
 WORKDIR /tmp
 # Install v2ray config
-RUN wget -O /tmp/v2rayconfig.json ${V2RAY_CONFIG_URL}
-RUN cat /tmp/v2rayconfig.json
+RUN wget -O /tmp/v2rayconfig.json "${V2RAY_CONFIG_URL}"
 # Install v2ray core
 RUN set -ex \
     && mkdir -p /etc/v2ray /usr/local/share/v2ray /var/log/v2ray \
@@ -50,16 +46,7 @@ case "$ARCH" in
 esac
 EOF
 RUN chmod +x /usr/local/bin/v2ray
-# Remove all folder
-RUN rm -rf /tmp
-# [End] V2ray----------------------------------------------------
-
-# Create supervisord.conf
-RUN echo "[supervisord]" > /etc/supervisord.conf \
-    && echo "nodaemon=true" >> /etc/supervisord.conf \
-    # launch command
-    && echo "[program:v2ray]" >> /etc/supervisord.conf \
-    && echo "command=/usr/local/bin/v2ray run -c /etc/v2ray/config.json" >> /etc/supervisord.conf
+WORKDIR /
 
 EXPOSE 7000/tcp 7001/udp 7002/udp
-CMD ["supervisord", "-c", "/etc/supervisord.conf"]
+CMD ["/usr/local/bin/v2ray", "run", "-c", "/etc/v2ray/config.json"]

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "rules": {
+    "repository": "skills/ai-index/repository.md",
+    "structure": "skills/ai-index/structure.md",
+    "verification": "skills/ai-index/verification.md"
+  },
+  "modules": [
+    {
+      "id": "runtime",
+      "summary": "Linux core installation, architecture selection and direct container startup",
+      "document": "skills/ai-index/runtime.md",
+      "sources": [
+        "dockerfile",
+        "requirements.txt",
+        "README.md",
+        ".github/workflows/docker-image-build.yml"
+      ],
+      "dependencies": [],
+      "code_targets": [
+        {
+          "id": "config-source",
+          "file": "dockerfile",
+          "symbol": "V2Ray configuration download",
+          "anchor": "RUN wget -O /tmp/v2rayconfig.json \"${V2RAY_CONFIG_URL}\"",
+          "summary": "Fetch the configured V2Ray JSON during the build."
+        },
+        {
+          "id": "start-core",
+          "file": "dockerfile",
+          "symbol": "V2Ray container command",
+          "anchor": "CMD [\"/usr/local/bin/v2ray\", \"run\", \"-c\", \"/etc/v2ray/config.json\"]",
+          "summary": "Start the architecture-specific V2Ray core and propagate its exit status."
+        }
+      ]
+    }
+  ]
+}
